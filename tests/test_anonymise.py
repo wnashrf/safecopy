@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from demo import make_csv
-from engine.anonymise import apply, k_anonymity, pseudonym, suggest
+from engine.anonymise import apply, k_anonymity, l_diversity, pseudonym, suggest
 
 
 @pytest.fixture(scope="module")
@@ -26,7 +26,7 @@ def test_suggested_roles(data):
     assert roles["no_kp"] == ("direct", "pseudonym")
     assert roles["umur"] == ("quasi", "age_band") and roles["poskod"] == ("quasi", "postcode")
     assert roles["tarikh_lahir"] == ("quasi", "drop") and roles["bandar"] == ("quasi", "drop")
-    assert roles["catatan"] == ("text", "redact") and roles["diagnosis"] == ("keep", "keep")
+    assert roles["catatan"] == ("text", "redact") and roles["diagnosis"] == ("sensitive", "keep")
 
 
 def test_unlabelled_columns_judged_by_values():
@@ -87,3 +87,20 @@ def test_k_anonymity_small_example():
     df = pd.DataFrame({"age": ["30-39"] * 3 + ["40-49"] * 2, "sex": ["F", "F", "F", "M", "M"]})
     assert k_anonymity(df, ["age", "sex"]) == 2
     assert k_anonymity(df, []) == 5
+
+
+def test_l_diversity_flags_same_value_groups():
+    df = pd.DataFrame({"umur": ["41", "45", "48", "33", "35", "37"], "jantina": ["P"] * 6,
+                       "diagnosis": ["Asma", "Asma", "Asma", "Asma", "Migrain", "Anemia"]})
+    plan = {"umur": {"role": "quasi", "action": "age_band", "param": 10},
+            "jantina": {"role": "quasi", "action": "keep", "param": None},
+            "diagnosis": {"role": "sensitive", "action": "keep", "param": None}}
+    _, report = apply(df, plan, k=3)
+    assert report["sensitive"]["diagnosis"] == {"l": 1, "rows_in_same_value_groups": 3}  # all 40-49s: Asma
+    assert l_diversity(df, [], "diagnosis") == (3, 0)
+
+
+def test_demo_diagnosis_is_sensitive(data):
+    _, plan, _, report = data
+    assert plan["diagnosis"]["role"] == "sensitive"
+    assert report["sensitive"]["diagnosis"]["l"] >= 2

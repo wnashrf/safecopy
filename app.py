@@ -105,7 +105,7 @@ def redaction_tab():
             after.info("Press Redact and check to see the redacted copy.")
 
 
-ROLES = ["direct", "quasi", "text", "keep"]
+ROLES = ["direct", "quasi", "sensitive", "text", "keep"]
 ACTIONS = ["keep", "drop", "pseudonym", "age_band", "year", "postcode", "redact"]
 
 
@@ -139,7 +139,8 @@ def anonymiser_tab():
 
     st.subheader("1. Review what happens to each column")
     st.caption("direct: identifies a person on its own · quasi: identifies in combination (age, postcode, sex) · "
-               "text: free text, personal data inside is replaced · keep: unchanged")
+               "sensitive: kept (diagnosis, salary) but checked · text: free text, personal data inside is replaced · "
+               "keep: unchanged")
     suggested = cached_suggest(raw)
     table = pd.DataFrame([{"column": c, "role": p["role"], "action": p["action"], "setting": p["param"],
                            "why": p["why"]} for c, p in suggested.items()])
@@ -168,6 +169,13 @@ def anonymiser_tab():
     elif share > 0.10:
         st.warning(f"{share:.0%} of rows were removed to reach k={k}. Generalise more (wider age bands, fewer "
                    "postcode digits, drop a quasi column) or lower k. Small tables lose many rows.")
+    for col, s in report["sensitive"].items():
+        if s["rows_in_same_value_groups"]:
+            st.warning(f"{s['rows_in_same_value_groups']:,} rows are in groups where everyone has the same {col}: "
+                       f"knowing someone is in the group reveals their {col}. Generalise more or raise k.")
+        else:
+            st.success(f"{col}: every group has at least {s['l']} different values (no group where everyone "
+                       "shares one).")
     st.caption(report["caveat"])
     before, after = st.tabs(["Original (first rows)", "Safe copy (first rows)"])
     before.dataframe(df.head(10), hide_index=True)

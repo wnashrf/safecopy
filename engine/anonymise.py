@@ -7,7 +7,8 @@ k_anonymity(df, quasi) -> smallest group of rows that share the same quasi-ident
 Roles: direct (identifies on its own: name, MyKad, phone...) -> drop or pseudonym
        quasi (identifies in combination: age, postcode, sex, dates) -> generalise, then suppress rare rows
        text (free text that may mention people) -> detected items replaced by [TYPE]
-       keep (everything else, e.g. diagnosis: kept as is, it is the reason the data is shared)
+       sensitive (diagnosis, salary: kept, it is why the data is shared) -> checked for groups that all share one value
+       keep (everything else, unchanged)
 k-anonymity says every row looks like at least k-1 others on the quasi columns. It does not make re-identification
 impossible (rare diagnoses, outside data, small groups with the same diagnosis), so it is never shown as "zero risk".
 """
@@ -36,6 +37,8 @@ HINTS = [
     ("quasi", "drop", None, r"bandar|town|city|daerah|district", "town would undo the shortened postcode"),
     ("quasi", "keep", None, r"jantina|gender|sex|negeri|state|bangsa|race|etnik|ethnic|agama|religion",
      "kept, but counted when measuring k"),
+    ("sensitive", "keep", None, r"diagnos|penyakit|ubat|medic|gaji|salary|pendapatan|income",
+     "sensitive: kept, but checked for groups where everyone has the same value"),
 ]
 
 
@@ -97,6 +100,17 @@ def _redact_text(value):
     return text
 
 
+def l_diversity(df, quasi, column):
+    """(l, rows): l = fewest distinct values of `column` in any quasi group; rows = rows in groups where everyone
+    has the same value (their value is revealed by knowing which group a person is in)."""
+    if df.empty:
+        return 0, 0
+    if not quasi:
+        return int(df[column].nunique(dropna=False)), 0
+    distinct = df.groupby(list(quasi), dropna=False)[column].transform(lambda s: s.nunique(dropna=False))
+    return int(distinct.min()), int((distinct == 1).sum())
+
+
 def k_anonymity(df, quasi):
     """Size of the smallest group of rows with identical values in all quasi columns (missing counts as a value)."""
     if not quasi or df.empty:
@@ -134,6 +148,8 @@ def apply(df, plan, k=5):
         "k_target": k, "k_original": k_anonymity(df, [c for c in quasi if c in df.columns]),
         "k_after_generalising": k_before_suppress, "k_final": k_anonymity(out, quasi),
         "quasi_identifiers": quasi,
+        "sensitive": {c: dict(zip(("l", "rows_in_same_value_groups"), l_diversity(out, quasi, c)))
+                      for c, p in plan.items() if p["role"] == "sensitive" and c in out.columns},
         "columns": [{"column": c, "role": p["role"], "action": p["action"], "param": p["param"]} for c, p in plan.items()],
         "caveat": ("k-anonymity lowers re-identification risk; it does not remove it. If everyone in a group shares "
                    "the same diagnosis, the group hides who they are but not what they have."),
