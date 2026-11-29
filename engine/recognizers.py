@@ -15,7 +15,7 @@ class MyKadRecognizer(PatternRecognizer):
             supported_entity="MY_MYKAD",
             name="MyKadRecognizer",
             patterns=[
-                Pattern("mykad_dashed", r"\b\d{6}-\d{2}-\d{4}\b", 0.7),
+                Pattern("mykad_dashed", r"\b\d{6}-\s?\d{2}-\s?\d{4}\b", 0.7),  # Word wraps lines after a hyphen
                 Pattern("mykad_plain", r"\b\d{12}\b", 0.4),
             ],
             context=["mykad", "ic", "nric", "kad pengenalan", "no. kp", "kp", "identity card"],
@@ -39,8 +39,8 @@ MY_PHONE = PatternRecognizer(
     supported_entity="MY_PHONE",
     name="MyPhoneRecognizer",
     patterns=[
-        Pattern("my_mobile", r"(?:\+?60[\s-]?|\b0)1(?:1[\s-]?\d{4}|[02-9][\s-]?\d{3})[\s-]?\d{4}\b", 0.6),
-        Pattern("my_landline", r"(?:\+?60[\s-]?|\b0)[3-9][\s-]?\d{3,4}[\s-]?\d{4}\b", 0.4),
+        Pattern("my_mobile", r"(?:\+?60[\s-]?|\b0)1(?:1-?\s?\d{4}|[02-9]-?\s?\d{3})-?\s?\d{4}\b", 0.6),
+        Pattern("my_landline", r"(?:\+?60[\s-]?|\b0)[3-9]-?\s?\d{3,4}-?\s?\d{4}\b", 0.4),
     ],
     context=["tel", "telefon", "phone", "hp", "mobile", "bimbit", "hubungi", "contact", "call"],
 )
@@ -130,7 +130,7 @@ tarikh rujukan ruj perkara sila hubungi terima kasih doktor doctor pegawai offic
 kerani jururawat nurse rawatan laporan kepada daripada saya kami anda yang berkenaan berhormat hormat
 encik en puan pn cik tuan mr mrs ms madam dr prof ir dear name customer applicant patient claimant complainant
 witness insured beneficiary contact please to from the and of di dan pada oleh untuk dengan atas dari ke ini itu
-person borang permohonan urus setia lampiran maklumat minit
+person borang permohonan urus setia lampiran maklumat minit kad pengenalan hubungan
 januari februari mac april jun julai ogos september oktober november disember
 january february march may june july august october december jan feb mar apr jul aug sep sept oct nov dec
 """.split())

@@ -165,3 +165,13 @@ def test_date_of_birth(text, dob):
 ])
 def test_date_not_flagged_as_birth(text):
     assert not any(f["type"] == "DATE_OF_BIRTH" for f in detect(text))
+
+
+# Found on PDFs exported by Microsoft Word (demo/word_docs.py)
+@pytest.mark.parametrize("text, kind, value", [
+    ("(No. Kad Pengenalan: 850917-19-\n6342), telah", "MY_MYKAD", "850917-19-\n6342"),  # Word wraps after a hyphen
+    ("hubungi talian 07-\n431 2280 pada", "MY_PHONE", "07-\n431 2280"),
+    ("Attendee \nUnit \nTan Boon Huat \nFinance", "PERSON", "Tan Boon Huat"),  # "Unit" is the cell above
+])
+def test_word_export_shapes(text, kind, value):
+    assert (kind, value) in types_of(text)

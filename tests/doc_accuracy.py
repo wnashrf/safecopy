@@ -13,17 +13,18 @@ import pymupdf
 
 from demo.make_docs import GAP_TYPES, OUT
 from engine.detect import detect
+from engine.redact import page_texts
 
 
 def measure(pdf, expected):
-    text = "".join(page.get_text() for page in pymupdf.open(pdf))
+    text = "".join(t for t, _, _ in page_texts(pymupdf.open(pdf)))  # the text the app runs detection on
     findings = detect(text)
     covered = [False] * len(text)
     for f in findings:
         covered[f["start"]:f["end"]] = [True] * (f["end"] - f["start"])
     results, truth_spans = [], []
     for kind, value in expected:
-        rx = r"\s+".join(map(re.escape, value.split()))  # value may wrap onto the next line
+        rx = r"\s+".join(re.escape(w).replace(r"\-", r"-\s?") for w in value.split())  # may wrap, even after "-"
         occ = [m.span() for m in re.finditer(rx, text)]
         truth_spans += occ
         if not occ:

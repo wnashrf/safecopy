@@ -48,7 +48,9 @@ def _clean_model(text, f):
         if set(ws) <= TITLE_ONLY:  # "Tan Sri" on its own
             continue
         if g["type"] == "PERSON":
-            before = words(text[:g["start"]])[-1:]  # "Dewan Seri Perdana": a building named after someone
+            # "Dewan Seri Perdana": a building named after someone. Same line only: the line before is often
+            # another table cell ("Unit" above "Tan Boon Huat")
+            before = words(text[text.rfind("\n", 0, g["start"]) + 1:g["start"]])[-1:]
             if (set(ws) | set(before)) & INSTITUTION:
                 continue
             if set(ws) & PLACES:  # "Sungai Buloh", "Johor Bahru"
