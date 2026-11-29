@@ -14,6 +14,7 @@ impossible (rare diagnoses, outside data, small groups with the same diagnosis),
 import hashlib
 import hmac
 import re
+from functools import lru_cache
 
 import pandas as pd
 
@@ -21,16 +22,20 @@ from engine.detect import detect
 from engine.redact import _audit_key
 
 DIRECT_TYPES = {"PERSON", "MY_MYKAD", "MY_PHONE", "EMAIL_ADDRESS", "MY_BANK_ACCOUNT", "MY_PASSPORT", "MY_ADDRESS"}
-# Column-name hints (Malay and English). shortcut: hand-made, grow from demo files.
+# Column-name hints (Malay and English): role, action, setting, name pattern, reason shown to the reviewer.
+# shortcut: hand-made, grow from demo files.
 HINTS = [
-    ("direct", "drop", None, r"nama|name|telefon|phone|tel|e-?mel|email|alamat|address|akaun|account|pasport|passport"),
-    ("direct", "pseudonym", None, r"no_?kp|mykad|\bic\b|nric|kad_?pengenalan|\bid\b|id_|_id"),
-    # an exact birth date makes almost every row unique; the age band keeps the useful part (choose "year" if no age)
-    ("quasi", "drop", None, r"lahir|birth|dob"),
-    ("quasi", "age_band", 10, r"umur|^age|_age|age_"),
-    ("quasi", "postcode", 2, r"poskod|postcode|post_?code|zip"),
-    ("quasi", "drop", None, r"bandar|town|city|daerah|district"),  # a town undoes a generalised postcode
-    ("quasi", "keep", None, r"jantina|gender|sex|negeri|state|bangsa|race|etnik|ethnic|agama|religion"),
+    ("direct", "drop", None, r"nama|name|telefon|phone|tel|e-?mel|email|alamat|address|akaun|account|pasport|passport",
+     "identifies a person on its own"),
+    ("direct", "pseudonym", None, r"no_?kp|mykad|ic|nric|kad_?pengenalan|id|id_|_id",
+     "ID number: replaced by a code, so one person's rows stay linked"),
+    ("quasi", "drop", None, r"lahir|birth|dob",
+     "exact birth date makes rows unique; the age band keeps the useful part (choose year if there is no age)"),
+    ("quasi", "age_band", 10, r"umur|^age|_age|age_", "age: grouped into bands, 70+ as one band"),
+    ("quasi", "postcode", 2, r"poskod|postcode|post_?code|zip", "postcode: only the first digits kept"),
+    ("quasi", "drop", None, r"bandar|town|city|daerah|district", "town would undo the shortened postcode"),
+    ("quasi", "keep", None, r"jantina|gender|sex|negeri|state|bangsa|race|etnik|ethnic|agama|religion",
+     "kept, but counted when measuring k"),
 ]
 
 
@@ -48,8 +53,7 @@ def suggest(df):
         # values that are (almost) entirely one detected item: a column of names, MyKads, phones...
         hits = [f["type"] for c in cells for f in detect(c) if f["type"] in DIRECT_TYPES and f["end"] - f["start"] >= 0.6 * len(c)]
         if hint:
-            role, action, param, _ = hint
-            why = f"column name ({col})"
+            role, action, param, _, why = hint
         elif cells and len(hits) >= 0.5 * len(cells):
             role, action, param, why = "direct", "drop", None, f"values look like {max(set(hits), key=hits.count)}"
         elif cells and sum(len(c) for c in cells) / len(cells) > 25 and any(detect(c) for c in cells):
@@ -83,6 +87,7 @@ def _postcode(s, digits):
     return s.astype(str).str.strip().str.zfill(5).str[:digits] + "x" * (5 - digits)
 
 
+@lru_cache(maxsize=50_000)  # the screen re-applies the plan on every change; notes only need detecting once
 def _redact_text(value):
     if pd.isna(value):
         return value

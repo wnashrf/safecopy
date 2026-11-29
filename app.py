@@ -1,11 +1,15 @@
 """SafeCopy prototype. Run: .venv/Scripts/python -m streamlit run app.py
 Everything runs on this machine: no document text leaves it."""
 import hashlib
+import io
 import json
+from datetime import datetime, timezone
 
+import pandas as pd
 import pymupdf
 import streamlit as st
 
+from engine.anonymise import apply, suggest
 from engine.redact import audit_log, find_items, find_text, redact, verify
 
 LABELS = {"PERSON": "Names", "MY_MYKAD": "MyKad numbers", "MY_PHONE": "Phone numbers", "EMAIL_ADDRESS": "E-mails",
@@ -101,9 +105,92 @@ def redaction_tab():
             after.info("Press Redact and check to see the redacted copy.")
 
 
+ROLES = ["direct", "quasi", "text", "keep"]
+ACTIONS = ["keep", "drop", "pseudonym", "age_band", "year", "postcode", "redact"]
+
+
+@st.cache_data(show_spinner="Reading the columns (on this machine)...")
+def cached_suggest(csv_bytes):
+    return suggest(read_csv(csv_bytes))
+
+
+def read_csv(csv_bytes):
+    for enc in ("utf-8-sig", "cp1252"):  # Excel on Windows often saves cp1252
+        try:
+            return pd.read_csv(io.BytesIO(csv_bytes), dtype=str, encoding=enc)
+        except UnicodeDecodeError:
+            continue
+    raise ValueError("Could not read this CSV's text encoding.")
+
+
+def anonymiser_tab():
+    up = st.file_uploader("CSV file", type="csv", key="csv")
+    if not up:
+        st.info("Use fictional data only for this demo (python -m demo.make_csv makes a clinic dataset).")
+        return
+    raw = up.getvalue()
+    try:
+        df = read_csv(raw)
+    except (ValueError, pd.errors.ParserError) as e:
+        st.error(f"Could not read this CSV: {e}")
+        return
+    key = hashlib.sha256(raw).hexdigest()[:12]
+    st.caption(f"{len(df):,} rows, {len(df.columns)} columns")
+
+    st.subheader("1. Review what happens to each column")
+    st.caption("direct: identifies a person on its own · quasi: identifies in combination (age, postcode, sex) · "
+               "text: free text, personal data inside is replaced · keep: unchanged")
+    suggested = cached_suggest(raw)
+    table = pd.DataFrame([{"column": c, "role": p["role"], "action": p["action"], "setting": p["param"],
+                           "why": p["why"]} for c, p in suggested.items()])
+    edited = st.data_editor(table, key=f"plan-{key}", hide_index=True, width="stretch",
+                            height=35 * (len(table) + 1) + 3, column_config={  # every column visible, no scrolling
+        "column": st.column_config.TextColumn(disabled=True),
+        "role": st.column_config.SelectboxColumn(options=ROLES, required=True),
+        "action": st.column_config.SelectboxColumn(options=ACTIONS, required=True),
+        "setting": st.column_config.NumberColumn(min_value=1, max_value=20, step=1,
+                                                 help="age_band: years per band (default 10); postcode: digits kept (default 2)"),
+        "why": st.column_config.TextColumn("suggested because", disabled=True)})
+    plan = {r.column: {"role": r.role, "action": r.action,
+                       "param": None if pd.isna(r.setting) else int(r.setting), "why": r.why}
+            for r in edited.itertuples()}
+    k = st.slider("k: each row must look like at least k-1 others on the quasi columns", 2, 20, 5)
+
+    out, report = apply(df, plan, k)
+    st.subheader("2. Result")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("k before", report["k_original"])
+    c2.metric("k after", report["k_final"])
+    share = report["rows_suppressed"] / max(report["rows_in"], 1)
+    c3.metric("rows removed", f"{report['rows_suppressed']:,} ({share:.1%})")
+    if not report["quasi_identifiers"]:
+        st.warning("No quasi columns: k is not measured. Mark age, postcode, sex and similar columns as quasi.")
+    elif share > 0.10:
+        st.warning(f"{share:.0%} of rows were removed to reach k={k}. Generalise more (wider age bands, fewer "
+                   "postcode digits, drop a quasi column) or lower k. Small tables lose many rows.")
+    st.caption(report["caveat"])
+    before, after = st.tabs(["Original (first rows)", "Safe copy (first rows)"])
+    before.dataframe(df.head(10), hide_index=True)
+    after.dataframe(out.head(10), hide_index=True)
+
+    st.subheader("3. Export")
+    reviewer = st.text_input("Reviewer name (goes in the change report)", key="csv_reviewer")
+    if not reviewer.strip():
+        st.caption("Enter a reviewer name to export.")
+        return
+    report = dict(report, tool="SafeCopy prototype (anonymiser)", reviewer=reviewer.strip(),
+                  exported_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                  input_sha256=hashlib.sha256(raw).hexdigest())
+    # utf-8-sig so Excel shows Malay text correctly; neutral names, the original may contain a person's name
+    st.download_button("Download safe copy (CSV)", out.to_csv(index=False).encode("utf-8-sig"),
+                       "safecopy_anonymised.csv", "text/csv")
+    st.download_button("Download change report", json.dumps(report, indent=2, ensure_ascii=False),
+                       "safecopy_change_report.json", "application/json")
+
+
 st.title("SafeCopy")
 redaction, anonymiser = st.tabs(["Redaction (PDF)", "Anonymiser (CSV)"])
 with redaction:
     redaction_tab()
 with anonymiser:
-    st.info("Coming next: upload a CSV, generalise columns, see the k-anonymity score.")
+    anonymiser_tab()
